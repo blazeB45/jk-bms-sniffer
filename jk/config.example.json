@@ -1,0 +1,7 @@
+{
+  "mqtt_host": "localhost",
+  "mqtt_user": "logger",
+  "mqtt_pass": "LOGGER_MQTT_PASSWORD",
+  "telegram_token": "",
+  "telegram_chat_id": ""
+}

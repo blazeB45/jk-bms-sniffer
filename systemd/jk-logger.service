@@ -1,0 +1,15 @@
+# Example unit: adjust User, paths and the Python interpreter to your setup.
+[Unit]
+Description=Battery logger and alerts (JK BMS)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+User=YOUR_USER
+WorkingDirectory=/home/YOUR_USER/jk
+ExecStart=/usr/bin/python3 -u /home/YOUR_USER/jk/jk-logger.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

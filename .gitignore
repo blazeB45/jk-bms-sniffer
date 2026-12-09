@@ -1,0 +1,6 @@
+config.json
+inverter.json
+history.db
+secrets.yaml
+.esphome/
+*.bak

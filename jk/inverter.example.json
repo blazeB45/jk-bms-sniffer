@@ -1,0 +1,9 @@
+{
+  "mqtt_host": "localhost",
+  "mqtt_user": "inverter",
+  "mqtt_pass": "INVERTER_MQTT_PASSWORD",
+  "inverter_ip": "192.168.1.175",
+  "local_ip": "192.168.1.50",
+  "model": "ISOLAR_SMG_II_6K",
+  "interval": 15
+}

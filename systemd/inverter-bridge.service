@@ -1,0 +1,15 @@
+# Example unit: adjust User, paths and the Python interpreter to your setup.
+[Unit]
+Description=Easun inverter to MQTT
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+User=YOUR_USER
+WorkingDirectory=/home/YOUR_USER/jk
+ExecStart=/home/YOUR_USER/easun-env/bin/python -u /home/YOUR_USER/jk/inverter-bridge.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

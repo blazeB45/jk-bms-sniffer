@@ -1,0 +1,180 @@
+esphome:
+  name: jk-sniffer
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  output_power: 8.5dB
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  platform: esphome
+
+mqtt:
+  broker: 192.168.1.50   # IP of your MQTT broker
+  username: !secret mqtt_user
+  password: !secret mqtt_password
+  topic_prefix: jk-sniffer
+  discovery: false
+  reboot_timeout: 0s
+  log_topic:
+
+web_server:
+  port: 80
+
+uart:
+  id: uart_485
+  rx_pin: GPIO4
+  baud_rate: 115200
+  rx_buffer_size: 1024
+
+switch:
+  - platform: gpio
+    id: rs485_en
+    internal: true
+    pin: GPIO0
+    restore_mode: ALWAYS_OFF
+
+globals:
+  - id: rx_buf
+    type: std::vector<uint8_t>
+
+sensor:
+  - platform: template
+    id: s_voltage
+    name: "Tensiune baterie"
+    unit_of_measurement: "V"
+    device_class: voltage
+    accuracy_decimals: 2
+  - platform: template
+    id: s_current
+    name: "Curent"
+    unit_of_measurement: "A"
+    device_class: current
+    accuracy_decimals: 2
+  - platform: template
+    id: s_power
+    name: "Putere"
+    unit_of_measurement: "W"
+    device_class: power
+    accuracy_decimals: 1
+  - platform: template
+    id: s_soc
+    name: "SOC"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+  - platform: template
+    id: s_remaining
+    name: "Capacitate ramasa"
+    unit_of_measurement: "Ah"
+    accuracy_decimals: 1
+  - platform: template
+    id: s_temp1
+    name: "Temperatura 1"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    id: s_temp2
+    name: "Temperatura 2"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    id: s_mosfet
+    name: "Temperatura MOSFET"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    id: s_cell_min
+    name: "Celula min"
+    unit_of_measurement: "V"
+    accuracy_decimals: 3
+  - platform: template
+    id: s_cell_max
+    name: "Celula max"
+    unit_of_measurement: "V"
+    accuracy_decimals: 3
+  - platform: template
+    id: s_delta
+    name: "Delta celule"
+    unit_of_measurement: "V"
+    accuracy_decimals: 3
+
+text_sensor:
+  - platform: template
+    id: t_cells
+    name: "Tensiuni celule"
+
+interval:
+  - interval: 10ms
+    then:
+      - lambda: |-
+          auto &buf = id(rx_buf);
+          uint8_t b;
+          while (id(uart_485).available()) {
+            if (id(uart_485).read_byte(&b)) buf.push_back(b);
+          }
+          if (buf.size() > 2000) buf.clear();
+          static const uint8_t H[5] = {0x55, 0xAA, 0xEB, 0x90, 0x02};
+          size_t n = buf.size();
+          size_t start = n;
+          for (size_t i = 0; i + 5 <= n; i++) {
+            if (buf[i] == H[0] && buf[i+1] == H[1] && buf[i+2] == H[2] &&
+                buf[i+3] == H[3] && buf[i+4] == H[4]) { start = i; break; }
+          }
+          if (start == n) {
+            if (n > 4) buf.erase(buf.begin(), buf.end() - 4);
+            return;
+          }
+          if (start > 0) buf.erase(buf.begin(), buf.begin() + start);
+          if (buf.size() < 300) return;
+          uint8_t sum = 0;
+          for (int i = 0; i < 299; i++) sum += buf[i];
+          if (sum == buf[299]) {
+            auto u16 = [&](int o) -> uint16_t { return buf[o] | (buf[o + 1] << 8); };
+            auto u32 = [&](int o) -> uint32_t {
+              return (uint32_t) buf[o] | ((uint32_t) buf[o + 1] << 8) |
+                     ((uint32_t) buf[o + 2] << 16) | ((uint32_t) buf[o + 3] << 24);
+            };
+            uint32_t mask = u32(70);
+            float vmin = 9.0f, vmax = 0.0f;
+            std::string cells;
+            char tmp[16];
+            for (int i = 0; i < 32; i++) {
+              if (!(mask & (1u << i))) continue;
+              float v = u16(6 + 2 * i) * 0.001f;
+              if (v < vmin) vmin = v;
+              if (v > vmax) vmax = v;
+              snprintf(tmp, sizeof(tmp), "%s%.3f", cells.empty() ? "" : " ", v);
+              cells += tmp;
+            }
+            float cur = (int32_t) u32(158) * 0.001f;
+            float pw = u32(154) * 0.001f;
+            id(s_voltage).publish_state(u32(150) * 0.001f);
+            id(s_current).publish_state(cur);
+            id(s_power).publish_state(cur < 0 ? -pw : pw);
+            id(s_soc).publish_state(buf[173]);
+            id(s_remaining).publish_state(u32(174) * 0.001f);
+            id(s_temp1).publish_state((int16_t) u16(162) * 0.1f);
+            id(s_temp2).publish_state((int16_t) u16(164) * 0.1f);
+            id(s_mosfet).publish_state((int16_t) u16(144) * 0.1f);
+            id(s_cell_min).publish_state(vmin);
+            id(s_cell_max).publish_state(vmax);
+            id(s_delta).publish_state(vmax - vmin);
+            id(t_cells).publish_state(cells);
+          } else {
+            ESP_LOGW("jk", "Cadru cu suma de control gresita");
+          }
+          buf.erase(buf.begin(), buf.begin() + 300);

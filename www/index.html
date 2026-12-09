@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baterie și invertor</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --fg:#1b1f24; --muted:#6b7280; --ok:#15803d; --bad:#b91c1c; --min:#2563eb; --max:#d97706; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1115; --card:#181b21; --fg:#e6e8eb; --muted:#9aa3af; --ok:#4ade80; --bad:#f87171; --min:#60a5fa; --max:#fbbf24; }
+  }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:16px system-ui, sans-serif; }
+  h1 { font-size:20px; margin:0 0 8px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  h2 { font-size:16px; margin:20px 0 8px; }
+  .chip { font-size:13px; padding:2px 10px; border-radius:99px; border:1px solid currentColor; font-weight:400; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
+  .card { background:var(--card); border-radius:10px; padding:12px; }
+  .card .l { color:var(--muted); font-size:13px; }
+  .card .v { font-size:26px; font-weight:600; margin-top:4px; }
+  .card .u { font-size:14px; color:var(--muted); font-weight:400; }
+  #cells { display:grid; grid-template-columns:repeat(auto-fill,minmax(88px,1fr)); gap:8px; }
+  .cell { background:var(--card); border-radius:8px; padding:8px; text-align:center; font-variant-numeric:tabular-nums; }
+  .cell small { display:block; color:var(--muted); font-size:12px; }
+  .cell.min { outline:2px solid var(--min); }
+  .cell.max { outline:2px solid var(--max); }
+  #upd { color:var(--muted); font-size:13px; margin-top:14px; }
+  a { color:inherit; }
+</style>
+</head>
+<body>
+<h1>Baterie 16S 314 Ah <span id="status" class="chip">conectare…</span> <span id="istatus" class="chip">invertor: –</span></h1>
+<p><a href="history.html">Istoric →</a></p>
+
+<h2>Baterie (BMS)</h2>
+<div class="grid" id="grid"></div>
+<h2>Celule</h2>
+<div id="cells"></div>
+<h2>Invertor</h2>
+<div class="grid" id="igrid"></div>
+<div id="upd"></div>
+
+<script src="mqtt.min.js"></script>
+<script>
+const MQTT_USER = "web";
+const MQTT_PASS = "WEB_MQTT_PASSWORD";   // read-only MQTT user, visible to anyone who opens the page
+const P = "jk-sniffer/";
+
+// [topic, etichetă, unitate, zecimale]
+const FIELDS = [
+  ["tensiune_baterie", "Tensiune", "V", 2],
+  ["curent", "Curent", "A", 2],
+  ["putere", "Putere", "W", 0],
+  ["soc", "SOC", "%", 0],
+  ["capacitate_ramasa", "Capacitate rămasă", "Ah", 1],
+  ["temperatura_1", "Temperatură 1", "°C", 1],
+  ["temperatura_2", "Temperatură 2", "°C", 1],
+  ["temperatura_mosfet", "Temperatură MOSFET", "°C", 1],
+  ["celula_min", "Celulă min", "V", 3],
+  ["celula_max", "Celulă max", "V", 3],
+  ["delta_celule", "Delta celule", "V", 3],
+];
+const IFIELDS = [
+  ["pv/total_power", "Panouri", "W", 0],
+  ["pv/pv1_voltage", "PV1 tensiune", "V", 1],
+  ["pv/pv1_current", "PV1 curent", "A", 1],
+  ["pv/charging_power", "Încărcare din panouri", "W", 0],
+  ["grid/voltage", "Rețea", "V", 0],
+  ["grid/frequency", "Rețea frecvență", "Hz", 2],
+  ["output/power", "Ieșire putere", "W", 0],
+  ["output/voltage", "Ieșire tensiune", "V", 0],
+  ["output/current", "Ieșire curent", "A", 1],
+  ["output/apparent_power", "Ieșire putere aparentă", "VA", 0],
+  ["system/mode", "Mod", "", null],
+];
+
+function build(gridId, fields) {
+  const grid = document.getElementById(gridId);
+  const map = {};
+  for (const [id, label, unit] of fields) {
+    const d = document.createElement("div");
+    d.className = "card";
+    d.innerHTML = `<div class="l">${label}</div><div class="v"><span>–</span> <span class="u">${unit}</span></div>`;
+    grid.appendChild(d);
+    map[id] = d.querySelector(".v span");
+  }
+  return map;
+}
+const els = build("grid", FIELDS);
+const iels = build("igrid", IFIELDS);
+
+const statusEl = document.getElementById("status");
+const istatusEl = document.getElementById("istatus");
+const updEl = document.getElementById("upd");
+const cellsEl = document.getElementById("cells");
+let lastData = 0, invLast = 0;
+
+function chip(el, text, ok) {
+  el.textContent = text;
+  el.style.color = ok ? "var(--ok)" : "var(--bad)";
+}
+chip(statusEl, "conectare…", false);
+
+function renderCells(text) {
+  const v = text.trim().split(/\s+/).map(Number);
+  const min = Math.min(...v), max = Math.max(...v);
+  cellsEl.innerHTML = v.map((x, i) =>
+    `<div class="cell${x === min ? " min" : ""}${x === max ? " max" : ""}"><small>${i + 1}</small>${x.toFixed(3)} V</div>`
+  ).join("");
+}
+
+const client = mqtt.connect("ws://" + location.hostname + ":9001", {
+  username: MQTT_USER, password: MQTT_PASS, reconnectPeriod: 3000
+});
+client.on("connect", () => client.subscribe([P + "status", P + "sensor/+/state", "inverter/status", "inverter/last_update", "inverter/+/+"]));
+let lastErr = "";
+client.on("error", e => { lastErr = e.message; console.log("MQTT error:", e); });
+client.on("close", () => chip(statusEl, "broker deconectat" + (lastErr ? " (" + lastErr + ")" : ""), false));
+client.on("message", (topic, payload, packet) => {
+  const val = payload.toString();
+  if (topic.startsWith("inverter/")) {
+    const t = topic.slice(9);
+    if (t === "status") { chip(istatusEl, val === "online" ? "invertor online" : "invertor offline", val === "online"); return; }
+    if (t === "last_update") { invLast = Number(val) * 1000; return; }
+    const f = IFIELDS.find(x => x[0] === t);
+    if (f) iels[t].textContent = f[3] === null ? val : Number(val).toFixed(f[3]);
+    return;
+  }
+  const t = topic.slice(P.length);
+  if (t === "status") {
+    chip(statusEl, val === "online" ? "ESP online" : "ESP offline", val === "online");
+    return;
+  }
+  const id = t.split("/")[1];
+  if (id === "tensiuni_celule") {
+    renderCells(val);
+  } else if (els[id]) {
+    const f = FIELDS.find(x => x[0] === id);
+    els[id].textContent = Number(val).toFixed(f[3]);
+  }
+  if (!packet.retain) lastData = Date.now();
+});
+setInterval(() => {
+  const parts = [];
+  if (lastData) {
+    const s = Math.round((Date.now() - lastData) / 1000);
+    parts.push("BMS: acum " + s + " s" + (s > 30 ? " (date vechi)" : ""));
+  }
+  if (invLast) {
+    const s = Math.max(0, Math.round((Date.now() - invLast) / 1000));
+    parts.push("Invertor: acum " + s + " s" + (s > 90 ? " (date vechi)" : ""));
+  }
+  updEl.textContent = parts.join(" · ");
+}, 1000);
+</script>
+</body>
+</html>

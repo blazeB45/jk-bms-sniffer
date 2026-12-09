@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Istoric baterie</title>
+<link rel="stylesheet" href="uPlot.min.css">
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --fg:#1b1f24; --muted:#6b7280; --grid:rgba(0,0,0,.1); }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1115; --card:#181b21; --fg:#e6e8eb; --muted:#9aa3af; --grid:rgba(255,255,255,.12); }
+  }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:16px system-ui, sans-serif; }
+  h1 { font-size:20px; margin:0 0 12px; }
+  nav { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  button { background:var(--card); color:var(--fg); border:1px solid var(--grid); border-radius:8px; padding:6px 12px; font:inherit; cursor:pointer; }
+  button.on { outline:2px solid #2563eb; }
+  .chart { background:var(--card); border-radius:10px; padding:10px; margin-bottom:12px; }
+  .chart h2 { font-size:15px; margin:0 0 6px; }
+  .u-legend { color:var(--fg); }
+  a { color:inherit; }
+  #info { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<h1>Istoric baterie</h1>
+<nav id="nav"></nav>
+<div id="charts"></div>
+<p id="info"></p>
+<p><a href="/">← Pagina principală</a></p>
+
+<script src="uPlot.iife.min.js"></script>
+<script>
+const RANGES = [["6 ore", 6], ["24 ore", 24], ["7 zile", 168], ["30 zile", 720], ["1 an", 8760]];
+// rând: [t, v, i, p, soc, cap, t1, t2, tm, cmin, cmax, delta]
+const CHARTS = [
+  { title: "Tensiune (V)", series: [["Tensiune", 1, "#2563eb"]] },
+  { title: "SOC (%)", series: [["SOC", 4, "#16a34a"]] },
+  { title: "Curent (A)", series: [["Curent", 2, "#d97706"]] },
+  { title: "Putere (W)", series: [["Putere", 3, "#9333ea"]] },
+  { title: "Temperaturi (°C)", series: [["Baterie 1", 6, "#2563eb"], ["Baterie 2", 7, "#16a34a"], ["MOSFET", 8, "#dc2626"]] },
+  { title: "Celule min / max (V)", series: [["Min", 9, "#2563eb"], ["Max", 10, "#d97706"]] },
+  { title: "Delta celule (mV)", series: [["Delta", 11, "#dc2626", 1000]] },
+];
+
+let hours = 24;
+let plots = [];
+const css = getComputedStyle(document.documentElement);
+const col = n => css.getPropertyValue(n).trim();
+const info = document.getElementById("info");
+
+function human(s) { return s < 120 ? s + " s" : s < 7200 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(1) + " h"; }
+
+function nav() {
+  const el = document.getElementById("nav");
+  el.innerHTML = "";
+  for (const [label, h] of RANGES) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (h === hours) b.className = "on";
+    b.onclick = () => { hours = h; nav(); load(); };
+    el.appendChild(b);
+  }
+}
+
+function build(rows) {
+  const box = document.getElementById("charts");
+  plots.forEach(p => p.destroy());
+  plots = [];
+  box.innerHTML = "";
+  const xs = rows.map(r => r[0]);
+  for (const c of CHARTS) {
+    const card = document.createElement("div");
+    card.className = "chart";
+    card.innerHTML = "<h2>" + c.title + "</h2>";
+    const holder = document.createElement("div");
+    card.appendChild(holder);
+    box.appendChild(card);
+    const data = [xs, ...c.series.map(s => rows.map(r => r[s[1]] == null ? null : r[s[1]] * (s[3] || 1)))];
+    const axis = { stroke: col("--muted"), grid: { stroke: col("--grid") }, ticks: { stroke: col("--grid") } };
+    plots.push(new uPlot({
+      width: holder.clientWidth || 600, height: 200,
+      series: [{}, ...c.series.map(s => ({ label: s[0], stroke: s[2], width: 1.5, points: { show: false } }))],
+      axes: [axis, axis],
+    }, data, holder));
+  }
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/history?hours=" + hours, { cache: "no-store" });
+    const j = await r.json();
+    if (!j.rows.length) { info.textContent = j.error || "Nu sunt încă date pentru acest interval."; return; }
+    build(j.rows);
+    info.textContent = j.rows.length + " puncte, medie pe " + human(j.bucket) +
+      ". Trage cu mouse-ul ca să faci zoom, dublu click revine.";
+  } catch (e) {
+    info.textContent = "Eroare la încărcare: " + e;
+  }
+}
+
+window.addEventListener("resize", () =>
+  plots.forEach(p => p.setSize({ width: p.root.parentElement.clientWidth, height: 200 })));
+nav();
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>
