@@ -1,0 +1,19 @@
+# /etc/mosquitto/mosquitto.conf (the lines that matter for this project)
+persistence true
+persistence_location /var/lib/mosquitto/
+
+log_dest file /var/log/mosquitto/mosquitto.log
+
+include_dir /etc/mosquitto/conf.d
+
+allow_anonymous false
+password_file /etc/mosquitto/passwd
+acl_file /etc/mosquitto/acl
+
+# ESP32, logger and inverter bridge
+listener 1883
+protocol mqtt
+
+# the web page in the browser (no TLS: keep it on your local network)
+listener 9001
+protocol websockets

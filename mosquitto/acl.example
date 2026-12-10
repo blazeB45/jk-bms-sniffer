@@ -1,0 +1,18 @@
+# /etc/mosquitto/acl
+
+# ESP32 (jk-sniffer.yaml)
+user esp
+topic readwrite jk-sniffer/#
+
+# web page: read only
+user web
+topic read jk-sniffer/#
+topic read inverter/#
+
+# inverter bridge
+user inv
+topic readwrite inverter/#
+
+# jk-logger.py only reads the BMS topics (use any user with read access here)
+user logger
+topic read jk-sniffer/#

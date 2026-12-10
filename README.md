@@ -13,15 +13,16 @@ Full write-up with wiring and explanations: <https://esp32-lab.techmediaconsulti
 | `jk/jk-web.py` | serves `www/` and `/api/history` on port 8080 |
 | `jk/inverter-bridge.py` | reads the Easun inverter through its WiFi dongle (`easunpy`) and publishes to MQTT |
 | `www/` | `index.html` (live page over MQTT WebSockets) and `history.html` (uPlot charts) |
+| `mosquitto/` | example `mosquitto.conf` and ACL |
 | `systemd/` | example service units |
 
 ## Setup in short
 
-1. Mosquitto with a normal listener on 1883 and a WebSocket listener on 9001, and separate MQTT users for the ESP32, the logger, the inverter bridge and the web page (the web page's user should only be able to read).
+1. Mosquitto: copy `mosquitto/mosquitto.conf.example` and `mosquitto/acl.example` to `/etc/mosquitto/`, create the users with `sudo mosquitto_passwd -c /etc/mosquitto/passwd esp` (without `-c` for the next ones: `web`, `inv`, `logger`) and restart the service. The web page's user can only read.
 2. Copy `jk/config.example.json` to `jk/config.json` and `jk/inverter.example.json` to `jk/inverter.json`, then fill in your values. These two files hold passwords and are in `.gitignore`.
 3. Put your MQTT user and password for the web page in `www/index.html` (`MQTT_USER`, `MQTT_PASS`). The browser connects to the broker itself, so these are visible to anyone who can open the page: use a read-only user and keep the page on your local network.
 4. Download `mqtt.min.js` ([MQTT.js](https://github.com/mqttjs/MQTT.js)) and `uPlot.iife.min.js` and `uPlot.min.css` ([uPlot](https://github.com/leeoniya/uPlot)) into `www/`.
-5. Python: `paho-mqtt` for the logger; the inverter bridge needs `easunpy` and runs in its own virtual environment.
+5. Python: `paho-mqtt` 2.x for the logger (I use 2.1.0 with the system Python); the inverter bridge needs `easunpy` (0.1.37) and `paho-mqtt` (2.2.0) and runs in its own virtual environment. The scripts use the paho-mqtt 2.x callback API.
 6. Copy `systemd/*.service`, edit them and enable them with `systemctl enable --now`.
 
 ## Notes
