@@ -23,12 +23,14 @@
   .cell small { display:block; color:var(--muted); font-size:12px; }
   .cell.min { outline:2px solid var(--min); }
   .cell.max { outline:2px solid var(--max); }
+  #alarms { display:none; border:2px solid var(--bad); color:var(--bad); border-radius:10px; padding:12px; margin:10px 0; font-weight:600; }
   #upd { color:var(--muted); font-size:13px; margin-top:14px; }
   a { color:inherit; }
 </style>
 </head>
 <body>
 <h1>Baterie 16S 314 Ah <span id="status" class="chip">conectare…</span> <span id="istatus" class="chip">invertor: –</span></h1>
+<div id="alarms" role="alert"></div>
 <p><a href="history.html">Istoric →</a></p>
 
 <h2>Baterie (BMS)</h2>
@@ -100,6 +102,28 @@ function chip(el, text, ok) {
 }
 chip(statusEl, "conectare…", false);
 
+const ALARM_NAMES = [
+    "Rezistenta fir de balansare", "Supratemperatura MOSFET", "Numar de celule diferit de setare",
+    "Anomalie senzor de curent", "Baterie complet incarcata", "Supratensiune pachet",
+    "Supracurent la incarcare", "Scurtcircuit la incarcare", "Supratemperatura la incarcare",
+    "Temperatura prea mica la incarcare", "Eroare comunicare coprocesor", "Subtensiune celula",
+    "Subtensiune pachet", "Supracurent la descarcare", "Scurtcircuit la descarcare",
+    "Supratemperatura la descarcare", "Defect MOSFET incarcare", "Defect MOSFET descarcare",
+    "GPS deconectat", "Schimbati parola BMS", "Pornire descarcare esuata",
+    "Supratemperatura baterie", "Anomalie senzor temperatura", "Anomalie modul PL",
+    "Deblocare protectie scurtcircuit esuata", "Supracurent descarcare II",
+    "Supracurent descarcare III", "Temperatura mica la descarcare", "Blocare GPS de la distanta",
+];
+const ALARM_IGNORE = [3, 4, 19];
+function renderAlarms(text) {
+  const mask = Number(text), list = [];
+  for (let b = 0; b < 32; b++)
+    if (((mask >>> b) & 1) && !ALARM_IGNORE.includes(b)) list.push(ALARM_NAMES[b] || "bit " + b);
+  const el = document.getElementById("alarms");
+  el.textContent = "⚠ Alarmă BMS: " + list.join(", ");
+  el.style.display = list.length ? "block" : "none";
+}
+
 function renderCells(text) {
   const v = text.trim().split(/\s+/).map(Number);
   const min = Math.min(...v), max = Math.max(...v);
@@ -131,7 +155,9 @@ client.on("message", (topic, payload, packet) => {
     return;
   }
   const id = t.split("/")[1];
-  if (id === "tensiuni_celule") {
+  if (id === "alarme_bms") {
+    renderAlarms(val);
+  } else if (id === "tensiuni_celule") {
     renderCells(val);
   } else if (els[id]) {
     const f = FIELDS.find(x => x[0] === id);

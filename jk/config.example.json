@@ -3,5 +3,10 @@
   "mqtt_user": "logger",
   "mqtt_pass": "LOGGER_MQTT_PASSWORD",
   "telegram_token": "",
-  "telegram_chat_id": ""
+  "telegram_chat_id": "",
+  "smtp_host": "smtp.gmail.com",
+  "smtp_port": 465,
+  "smtp_user": "",
+  "smtp_pass": "",
+  "email_to": ""
 }

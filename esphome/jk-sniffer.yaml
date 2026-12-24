@@ -116,6 +116,9 @@ text_sensor:
   - platform: template
     id: t_cells
     name: "Tensiuni celule"
+  - platform: template
+    id: t_alarms
+    name: "Alarme BMS"
 
 interval:
   - interval: 10ms
@@ -174,6 +177,9 @@ interval:
             id(s_cell_max).publish_state(vmax);
             id(s_delta).publish_state(vmax - vmin);
             id(t_cells).publish_state(cells);
+            // biti de alarma (protocol JK02_32S), octetii 166-169
+            snprintf(tmp, sizeof(tmp), "0x%08X", (unsigned) u32(166));
+            id(t_alarms).publish_state(tmp);
           } else {
             ESP_LOGW("jk", "Cadru cu suma de control gresita");
           }

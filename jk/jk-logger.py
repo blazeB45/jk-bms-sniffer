@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Logger + alerte pentru bateria JK (MQTT -> SQLite + Telegram)."""
-import collections, json, os, sqlite3, threading, time, urllib.parse, urllib.request
+import collections, json, os, smtplib, sqlite3, threading, time, urllib.parse, urllib.request
+from email.message import EmailMessage
 import paho.mqtt.client as mqtt
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -22,7 +23,23 @@ COLS = list(MAP.values())
 latest = {}
 last_rx = 0.0
 lock = threading.Lock()
-pending = collections.deque()
+queues = {"telegram": collections.deque(), "email": collections.deque()}
+
+ALARM_NAMES = [
+    "Rezistenta fir de balansare", "Supratemperatura MOSFET", "Numar de celule diferit de setare",
+    "Anomalie senzor de curent", "Baterie complet incarcata", "Supratensiune pachet",
+    "Supracurent la incarcare", "Scurtcircuit la incarcare", "Supratemperatura la incarcare",
+    "Temperatura prea mica la incarcare", "Eroare comunicare coprocesor", "Subtensiune celula",
+    "Subtensiune pachet", "Supracurent la descarcare", "Scurtcircuit la descarcare",
+    "Supratemperatura la descarcare", "Defect MOSFET incarcare", "Defect MOSFET descarcare",
+    "GPS deconectat", "Schimbati parola BMS", "Pornire descarcare esuata",
+    "Supratemperatura baterie", "Anomalie senzor temperatura", "Anomalie modul PL",
+    "Deblocare protectie scurtcircuit esuata", "Supracurent descarcare II",
+    "Supracurent descarcare III", "Temperatura mica la descarcare", "Blocare GPS de la distanta",
+]
+ALARM_IGNORE = {3, 4, 19}   # zgomot, "complet incarcata" (normal), parola implicita
+ALARM_CLEAR_AFTER = 60      # secunde fara bit => alarma incheiata (evita mesaje repetate)
+alarm_seen = {}             # bit activ -> ultima data cand a fost vazut
 
 
 def log(text):
@@ -31,7 +48,23 @@ def log(text):
 
 def notify(text):
     log("NOTIFICARE: " + text)
-    pending.append((time.time(), text))
+    for q in queues.values():
+        q.append((time.time(), text))
+
+
+def bms_alarms(mask):
+    now = time.time()
+    for bit in range(32):
+        if bit in ALARM_IGNORE:
+            continue
+        name = ALARM_NAMES[bit] if bit < len(ALARM_NAMES) else f"bit {bit}"
+        if mask & (1 << bit):
+            if bit not in alarm_seen:
+                notify("ALARMA BMS: " + name)
+            alarm_seen[bit] = now
+        elif bit in alarm_seen and now - alarm_seen[bit] >= ALARM_CLEAR_AFTER:
+            del alarm_seen[bit]
+            notify("REVENIT: alarma BMS incheiata: " + name)
 
 
 # (cheie, secunde de persistenta, conditie de alerta, conditie de revenire, mesaj)
@@ -121,23 +154,39 @@ def alerts():
         time.sleep(5)
 
 
-def sender():
-    tok, chat = CFG.get("telegram_token"), CFG.get("telegram_chat_id")
+def send_telegram(text):
+    data = urllib.parse.urlencode({"chat_id": CFG["telegram_chat_id"], "text": text}).encode()
+    urllib.request.urlopen(
+        "https://api.telegram.org/bot" + CFG["telegram_token"] + "/sendMessage",
+        data, timeout=15).read()
+
+
+def send_email(text):
+    m = EmailMessage()
+    m["From"] = CFG["smtp_user"]
+    m["To"] = CFG["email_to"]
+    m["Subject"] = "[Baterie] " + text
+    m.set_content(time.strftime("%Y-%m-%d %H:%M:%S ") + text)
+    with smtplib.SMTP_SSL(CFG["smtp_host"], int(CFG.get("smtp_port", 465)), timeout=20) as srv:
+        srv.login(CFG["smtp_user"], CFG["smtp_pass"])
+        srv.send_message(m)
+
+
+def sender(name, send, needed):
+    q = queues[name]
+    enabled = all(CFG.get(k) for k in needed)
     while True:
         time.sleep(2)
-        while pending:
-            ts, text = pending[0]
-            if time.time() - ts > 6 * 3600 or not tok or not chat:
-                pending.popleft()
+        while q:
+            ts, text = q[0]
+            if time.time() - ts > 6 * 3600 or not enabled:
+                q.popleft()
                 continue
             try:
-                data = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
-                urllib.request.urlopen(
-                    "https://api.telegram.org/bot" + tok + "/sendMessage",
-                    data, timeout=15).read()
-                pending.popleft()
+                send(text)
+                q.popleft()
             except Exception as e:
-                log("Telegram esuat, reincerc: " + str(e))
+                log(f"{name} esuat, reincerc: {e}")
                 time.sleep(30)
                 break
 
@@ -150,6 +199,13 @@ def on_connect(client, userdata, flags, reason_code, properties=None):
 def on_message(client, userdata, msg):
     global last_rx
     parts = msg.topic.split("/")
+    if msg.topic == PREFIX + "sensor/alarme_bms/state":
+        if not msg.retain:
+            try:
+                bms_alarms(int(msg.payload.decode(), 16))
+            except ValueError:
+                pass
+        return
     if len(parts) == 4 and parts[1] == "sensor" and parts[2] in MAP:
         try:
             v = float(msg.payload.decode())
@@ -161,8 +217,13 @@ def on_message(client, userdata, msg):
                 last_rx = time.time()
 
 
-for fn in (sampler, alerts, sender):
+for fn in (sampler, alerts):
     threading.Thread(target=fn, daemon=True).start()
+for args in (
+    ("telegram", send_telegram, ("telegram_token", "telegram_chat_id")),
+    ("email", send_email, ("smtp_host", "smtp_user", "smtp_pass", "email_to")),
+):
+    threading.Thread(target=sender, args=args, daemon=True).start()
 
 try:
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)   # paho-mqtt 2.x
