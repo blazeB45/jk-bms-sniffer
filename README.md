@@ -1,6 +1,6 @@
 # jk-bms-sniffer
 
-An ESP32-C3 listens (listen-only) on the second RS485 port of a JK BMS and publishes the battery data over MQTT. A mini PC logs it to SQLite, raises alerts (optionally sent to Telegram) and serves a live page and history charts. The Easun inverter is read through its WiFi dongle and shown on the same page.
+An ESP32-C3 listens (listen-only) on the second RS485 port of a JK BMS (JK-PB2A16S20P) and publishes the battery data over MQTT. A mini PC logs it to SQLite, raises alerts (optionally sent to Telegram) and serves a live page and history charts. The Easun inverter is read through its WiFi dongle and shown on the same page.
 
 Full write-up with wiring and explanations: <https://esp32-lab.techmediaconsulting.com/projects/inverter-bms-sniffer/>
 
